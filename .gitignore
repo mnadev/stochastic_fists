@@ -1,0 +1,11 @@
+# Pebble build output
+/build/
+.lock-waf_*
+.pebble-cache/
+
+# Local locks
+package-lock.json
+yarn.lock
+
+# OS cruft
+.DS_Store

@@ -1,0 +1,27 @@
+{
+  "name": "stochastic_fists",
+  "author": "Stochastic Fists",
+  "version": "1.0.0",
+  "keywords": ["pebble-app"],
+  "private": true,
+  "dependencies": {},
+  "pebble": {
+    "displayName": "Stochastic Fists",
+    "uuid": "47bc38ab-dc1a-47df-aaca-2ef2151e9746",
+    "sdkVersion": "3",
+    "targetPlatforms": [
+      "aplite",
+      "basalt",
+      "chalk",
+      "diorite",
+      "emery"
+    ],
+    "watchapp": {
+      "watchface": false
+    },
+    "messageKeys": [],
+    "resources": {
+      "media": []
+    }
+  }
+}
