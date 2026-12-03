@@ -22,6 +22,18 @@ A haptic-only Pebble watchapp that calls boxing combos via vibration so a fighte
 - **Universal UI:** all layouts are computed from `layer_get_bounds` with `PBL_IF_RECT_ELSE` insets, verified on rectangular (basalt) and round (chalk) displays; colors via `PBL_IF_COLOR_ELSE`.
 - **Bug fixes from review:** dynamic text now uses static buffers (`text_layer_set_text` does not copy); timer handles are nulled at callback entry; round and rest countdowns use separate `AppTimer` handles so an animated rest→round pop can't cancel the round timer; the SELECT press that opens the round window is swallowed so the round never starts paused.
 
+## v2 — "Feel the numbers" redesign
+
+- **Count-based haptics:** a punch is felt as its boxing number in quick taps (3 taps = 3, the lead hook), so lead and rear finally feel different and nothing has to be memorized. A slip is one long buzz, a roll two. Moves are separated by a gap ~3.5× the gap between taps. Constants live in `combos.h` (`TAP_ON_MS`, `TAP_OFF_MS`, `MOVE_GAP_MS`, `LONG_ON_MS`, `LONG_OFF_MS`) and still need tuning on a real wrist.
+- **Call, then throw:** each combo is built into a single `VibePattern` (`combo_call_build`) and played as one "call", like a coach shouting it; the fighter throws after the call ends. The next call waits for throw time (`THROW_*_MS` in `workout_window.c`) and never overlaps the 10-second clapper or the bell (`session_can_call`).
+- **Signals:** bell (1s buzz) starts and ends every round; the clapper (fast rattle) means 10 seconds left in a round or rest. Signals cancel any buzz in flight so they are always felt.
+- **Dice identity:** six punch numbers, six die faces. The round screen draws the combo as dice that light up red while their taps play (defense tiles light gold, with one or two bars). Logo: a red glove whose knuckle pad is a die face (`assets/brand`).
+- **Screens:** home "fight card" (logo, plan, button hints: Up guide, Select fight, Down settings) → workout (3-2-1, FIGHT!, rounds in the black/red corner, rests in the blue corner, progress track around the edge) → summary (KO!, rounds, time, combos, punches). Settings use a big-number picker; the guide plays every buzz on SELECT.
+- **Safer controls:** BACK during a workout pauses instead of quitting; BACK again ends it (to the summary).
+- **Settings:** round time 0:30–5:00 (30s steps), rest 0:15–2:00 (15s steps), rounds 1–12; v1 settings are migrated.
+- **Architecture:** `session.c` is a pure state machine (countdown → round → rest → done) that the workout window ticks once a second and reacts to its events; windows are created on push and free themselves on unload.
+- **Tests:** `test/run.sh` builds the pure logic (combos, settings, session) on the host with a stub `pebble.h` and runs it.
+
 ## Environment (verified, ready)
 
 - Pebble Tool v5.0.21, SDK 4.9.77 active (4.3 also installed); platforms `aplite/basalt/chalk/diorite/emery` present.

@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240">
+  <!-- Stochastic Fists vector master: a glove seen from the front whose
+       knuckle pad is a die (five face). Shapes are stroked first and filled
+       after, so the outline only runs around the outside of the silhouette. -->
+  <defs>
+    <clipPath id="bodyIn">
+      <rect x="64" y="8" width="164" height="164" rx="40"/>
+    </clipPath>
+    <clipPath id="cuffIn">
+      <rect x="98" y="160" width="98" height="72" rx="12"/>
+    </clipPath>
+  </defs>
+  <g stroke="#000000" stroke-width="16" stroke-linejoin="round">
+    <rect x="98" y="160" width="98" height="72" rx="12"/>
+    <rect x="20" y="68" width="92" height="104" rx="46"/>
+    <rect x="64" y="8" width="164" height="164" rx="40"/>
+  </g>
+  <!-- cuff: white band, red wrap stripe, gold stitching -->
+  <rect x="98" y="160" width="98" height="72" rx="12" fill="#FFFFFF"/>
+  <g clip-path="url(#cuffIn)">
+    <rect x="98" y="196" width="98" height="16" fill="#FF0000"/>
+    <rect x="112" y="182" width="10" height="5" fill="#FFAA00"/>
+    <rect x="142" y="182" width="10" height="5" fill="#FFAA00"/>
+    <rect x="172" y="182" width="10" height="5" fill="#FFAA00"/>
+  </g>
+  <!-- mitt: the thumb and die body as one red shape -->
+  <rect x="20" y="68" width="92" height="104" rx="46" fill="#FF0000"/>
+  <rect x="64" y="8" width="164" height="164" rx="40" fill="#FF0000"/>
+  <line x1="100" y1="173" x2="194" y2="173" stroke="#000000" stroke-width="6"/>
+  <!-- single-tone shade on the right and bottom of the die -->
+  <g clip-path="url(#bodyIn)">
+    <rect x="216" y="8" width="12" height="164" fill="#AA0000"/>
+    <rect x="64" y="160" width="164" height="12" fill="#AA0000"/>
+  </g>
+  <!-- crease where the thumb tip leaves the mitt -->
+  <path d="M 66 74 Q 60 96 66 116" stroke="#AA0000" stroke-width="7" fill="none"
+        stroke-linecap="round"/>
+  <!-- five-face pips -->
+  <g fill="#FFFFFF">
+    <circle cx="105" cy="49" r="15"/>
+    <circle cx="187" cy="49" r="15"/>
+    <circle cx="146" cy="90" r="15"/>
+    <circle cx="105" cy="131" r="15"/>
+    <circle cx="187" cy="131" r="15"/>
+  </g>
+</svg>

@@ -1,7 +1,7 @@
 {
   "name": "stochastic_fists",
   "author": "Stochastic Fists",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "keywords": ["pebble-app"],
   "private": true,
   "dependencies": {},
@@ -21,7 +21,19 @@
     },
     "messageKeys": [],
     "resources": {
-      "media": []
+      "media": [
+        {
+          "type": "bitmap",
+          "name": "MENU_ICON",
+          "file": "images/menu_icon.png",
+          "menuIcon": true
+        },
+        {
+          "type": "bitmap",
+          "name": "LOGO",
+          "file": "images/logo.png"
+        }
+      ]
     }
   }
 }
