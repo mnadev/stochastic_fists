@@ -37,6 +37,9 @@ typedef struct {
   int combos;
   int punches;
   bool completed;        // every round was finished
+  int hr_samples;        // heart rate readings taken in rounds and rests
+  int hr_sum;
+  int hr_peak;
 } Session;
 
 void session_start(Session *session, const WorkoutSettings *settings);
@@ -50,3 +53,11 @@ int session_phase_secs(const Session *session);
 // Whether a call of `call_ms` fits before the next bell or warning.
 bool session_can_call(const Session *session, uint32_t call_ms);
 void session_record_call(Session *session, const BoxingCombo *combo);
+
+// The last 10 seconds of a Fighter or Pro workout's last round: no calls, just
+// nonstop punches until the bell.
+bool session_in_burnout(const Session *session);
+
+// Heart rate readings count only during rounds and rests; 0 means no reading.
+void session_record_heart_rate(Session *session, int bpm);
+int session_avg_heart_rate(const Session *session);  // 0 with no readings

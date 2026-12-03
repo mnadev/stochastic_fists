@@ -80,7 +80,7 @@ int session_phase_secs(const Session *session) {
 }
 
 bool session_can_call(const Session *session, uint32_t call_ms) {
-  if (session->phase != PHASE_ROUND) {
+  if (session->phase != PHASE_ROUND || session_in_burnout(session)) {
     return false;
   }
   // The next signal is the 10-second warning, or the bell once that has passed.
@@ -93,4 +93,25 @@ bool session_can_call(const Session *session, uint32_t call_ms) {
 void session_record_call(Session *session, const BoxingCombo *combo) {
   session->combos++;
   session->punches += combo_punch_count(combo);
+}
+
+bool session_in_burnout(const Session *session) {
+  return session->phase == PHASE_ROUND && session->round == session->settings.rounds &&
+         session->settings.level != LEVEL_BEGINNER &&
+         session->remaining <= SESSION_WARNING_SECS;
+}
+
+void session_record_heart_rate(Session *session, int bpm) {
+  if (bpm <= 0 || (session->phase != PHASE_ROUND && session->phase != PHASE_REST)) {
+    return;
+  }
+  session->hr_samples++;
+  session->hr_sum += bpm;
+  if (bpm > session->hr_peak) {
+    session->hr_peak = bpm;
+  }
+}
+
+int session_avg_heart_rate(const Session *session) {
+  return session->hr_samples ? session->hr_sum / session->hr_samples : 0;
 }

@@ -1,4 +1,5 @@
 #include "workout_window.h"
+#include "app.h"
 #include "combos.h"
 #include "done_window.h"
 #include "draw.h"
@@ -9,9 +10,6 @@
 #define RESUME_CALL_DELAY_MS  1500
 #define AFTER_SIGNAL_MS       500   // quiet between a bell or clapper and the next call
 #define CALL_RETRY_MS         1000  // a call didn't fit before the next signal
-#define THROW_BASE_MS         1500  // after a call: throw it, then reset
-#define THROW_PER_MOVE_MS     350
-#define THROW_JITTER_MS       1500
 #define SWALLOW_SELECT_MS     400   // after the window opens
 #define SWALLOW_SKIP_MS       1000  // after skipping a rest, so a double press doesn't pause
 
@@ -31,11 +29,16 @@ static const BoxingCombo *s_combo;  // the combo on screen; NULL at the start of
 static ComboCall s_call;
 static int s_active_move;           // whose buzzes are playing; num_moves once the call is over
 static uint64_t s_signal_end_ms;    // when the last bell or clapper stops buzzing
+static bool s_heart_rate;           // the watch can read heart rate
+static int s_bpm;                   // the latest reading, 0 for none
 
 // Text drawing does not copy, so dynamic strings must persist.
 static char s_header_text[16];
 static char s_clock_text[8];
 static char s_next_text[16];
+#if defined(PBL_HEALTH)
+static char s_bpm_text[12];
+#endif
 
 static void cancel_timer(AppTimer **timer) {
   if (*timer) {
@@ -77,10 +80,6 @@ static bool calling(void) {
 static void call_cb(void *data);
 static void step_cb(void *data);
 
-static uint32_t throw_time_ms(const BoxingCombo *combo) {
-  return THROW_BASE_MS + THROW_PER_MOVE_MS * combo->num_moves + rand() % THROW_JITTER_MS;
-}
-
 static void schedule_step(void) {
   const int next = s_active_move + 1;
   const uint32_t at = next < s_combo->num_moves ? s_call.move_start_ms[next] : s_call.total_ms;
@@ -95,13 +94,17 @@ static void step_cb(void *data) {
   } else {
     // The whole combo has been called: the fighter throws it, then resets.
     session_record_call(&s_session, s_combo);
-    s_call_timer = app_timer_register(throw_time_ms(s_combo), call_cb, NULL);
+    s_call_timer = app_timer_register(
+        combo_throw_time_ms(s_combo, s_session.settings.level, rand()), call_cb, NULL);
   }
   layer_mark_dirty(s_canvas);
 }
 
 static void call_cb(void *data) {
   s_call_timer = NULL;
+  if (session_in_burnout(&s_session)) {
+    return;  // no more calls: nonstop punches until the bell
+  }
   // The watch drops a vibration started while another plays, so wait out
   // any bell or clapper first.
   const uint64_t now = now_ms();
@@ -110,7 +113,7 @@ static void call_cb(void *data) {
     return;
   }
 
-  const BoxingCombo *combo = combos_get_random(s_combo);
+  const BoxingCombo *combo = combos_get_random(s_combo, s_session.settings.level);
   combo_call_build(combo, &s_call);
   if (!session_can_call(&s_session, s_call.total_ms)) {
     s_call_timer = app_timer_register(CALL_RETRY_MS, call_cb, NULL);
@@ -136,14 +139,17 @@ static void stop_calls(void) {
 static void finish_workout(void) {
   cancel_all_timers();
   s_combo = NULL;  // nothing left to call; let the final bell ring out
-  done_window_push(&s_session);
+  const int streak = app_record_workout(&s_session);
+  done_window_push(&s_session, streak);
   window_stack_remove(s_window, false);
 }
 
 static void handle_events(uint8_t events) {
   if (events & SESSION_EVENT_WARNING) {
     play_signal(&VP_FLUTTER);
-    if (calling()) {
+    if (session_in_burnout(&s_session)) {
+      stop_calls();  // the clapper starts the burnout
+    } else if (calling()) {
       // The clapper cut this call off; drop it and call a fresh one after.
       cancel_timer(&s_step_timer);
       s_combo = NULL;
@@ -167,8 +173,18 @@ static void handle_events(uint8_t events) {
   layer_mark_dirty(s_canvas);
 }
 
+static void read_heart_rate(void) {
+#if defined(PBL_HEALTH)
+  if (s_heart_rate) {
+    s_bpm = health_service_peek_current_value(HealthMetricHeartRateBPM);
+    session_record_heart_rate(&s_session, s_bpm);
+  }
+#endif
+}
+
 static void tick_cb(void *data) {
   s_tick_timer = app_timer_register(1000, tick_cb, NULL);
+  read_heart_rate();
   handle_events(session_tick(&s_session));
 }
 
@@ -182,7 +198,7 @@ static void set_paused(bool paused) {
     }
   } else {
     s_tick_timer = app_timer_register(1000, tick_cb, NULL);
-    if (s_session.phase == PHASE_ROUND) {
+    if (s_session.phase == PHASE_ROUND && !session_in_burnout(&s_session)) {
       s_call_timer = app_timer_register(RESUME_CALL_DELAY_MS, call_cb, NULL);
     }
   }
@@ -323,6 +339,16 @@ static void draw_round_start(GContext *ctx, GRect body) {
             GTextAlignmentCenter, COLOR_RED);
 }
 
+// The last 10 seconds of the last round: no calls, nonstop punches.
+static void draw_burnout(GContext *ctx, GRect body, bool large) {
+  const int top = centered_top(body, large ? 52 : 44) - 6;
+  draw_text(ctx, "BURNOUT!", font(large ? FONT_KEY_BITHAM_30_BLACK : FONT_KEY_GOTHIC_28_BOLD),
+            GRect(body.origin.x, top, body.size.w, 36), GTextAlignmentCenter, COLOR_RED);
+  draw_text(ctx, "PUNCH NONSTOP", font(large ? FONT_KEY_GOTHIC_18_BOLD : FONT_KEY_GOTHIC_14_BOLD),
+            GRect(body.origin.x, top + (large ? 36 : 30), body.size.w, 20), GTextAlignmentCenter,
+            COLOR_GOLD);
+}
+
 static void draw_get_ready(GContext *ctx, GRect body, bool large) {
   const bool quiet = quiet_time_is_active();
   const int top = centered_top(body, quiet ? 46 : 24) - 6;
@@ -336,7 +362,8 @@ static void draw_get_ready(GContext *ctx, GRect body, bool large) {
 }
 
 static void draw_next_round(GContext *ctx, GRect body, bool large) {
-  int y = centered_top(body, large ? 58 : 48) - 4;
+  const bool show_bpm = s_bpm > 0;
+  int y = centered_top(body, (large ? 58 : 48) + (show_bpm ? 22 : 0)) - 4;
   draw_text(ctx, "UP NEXT", font(FONT_KEY_GOTHIC_14_BOLD), GRect(body.origin.x, y, body.size.w, 18),
             GTextAlignmentCenter, COLOR_REST_MUTED);
   y += large ? 14 : 10;
@@ -346,6 +373,13 @@ static void draw_next_round(GContext *ctx, GRect body, bool large) {
   y += large ? 40 : 34;
   draw_round_dots(ctx, GPoint(body.origin.x + body.size.w / 2, y), s_session.settings.rounds,
                   s_session.round, COLOR_REST_TEXT, COLOR_REST_ACCENT, COLOR_REST_MUTED);
+#if defined(PBL_HEALTH)
+  if (show_bpm) {
+    snprintf(s_bpm_text, sizeof(s_bpm_text), "%d BPM", s_bpm);
+    draw_heart_rate(ctx, GPoint(body.origin.x + body.size.w / 2, y + (large ? 22 : 18)), s_bpm_text,
+                    large, COLOR_REST_TEXT, COLOR_REST_ACCENT);
+  }
+#endif
 }
 
 static void canvas_update(Layer *layer, GContext *ctx) {
@@ -399,6 +433,8 @@ static void canvas_update(Layer *layer, GContext *ctx) {
     draw_get_ready(ctx, body, large);
   } else if (rest) {
     draw_next_round(ctx, body, large);
+  } else if (session_in_burnout(&s_session)) {
+    draw_burnout(ctx, body, large);
   } else if (s_combo) {
     draw_combo(ctx, body, large);
   } else {
@@ -424,6 +460,11 @@ static void window_appear(Window *window) {
 static void window_unload(Window *window) {
   cancel_all_timers();
   cancel_timer(&s_swallow_timer);
+#if defined(PBL_HEALTH)
+  if (s_heart_rate) {
+    health_service_set_heart_rate_sample_period(0);  // back to the battery-friendly default
+  }
+#endif
   if (calling()) {
     vibes_cancel();
   }
@@ -440,6 +481,17 @@ void workout_window_push(const WorkoutSettings *settings) {
   s_paused = false;
   s_combo = NULL;
   s_active_move = 0;
+  s_bpm = 0;
+  s_heart_rate = false;
+#if defined(PBL_HEALTH)
+  // Watches with a heart rate sensor read it every second during the workout.
+  const time_t now = time(NULL);
+  s_heart_rate = health_service_metric_accessible(HealthMetricHeartRateBPM, now, now) &
+                 HealthServiceAccessibilityMaskAvailable;
+  if (s_heart_rate) {
+    health_service_set_heart_rate_sample_period(1);
+  }
+#endif
 
   s_window = window_create();
   window_set_background_color(s_window, COLOR_BG);

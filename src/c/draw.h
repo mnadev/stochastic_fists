@@ -34,6 +34,12 @@ void draw_play_button(GContext *ctx, GPoint center, int radius, GColor circle, G
 void draw_help_button(GContext *ctx, GPoint center, int radius, GColor color);
 void draw_menu_button(GContext *ctx, GPoint center, int radius, GColor color);
 
+#if defined(PBL_HEALTH)
+// A small heart next to a reading like "142 BPM", centered on `center`.
+void draw_heart_rate(GContext *ctx, GPoint center, const char *text, bool large, GColor text_color,
+                     GColor heart_color);
+#endif
+
 // A bell and a rattle, for the guide's non-move signals.
 void draw_bell_tile(GContext *ctx, GRect rect, GColor face, GColor glyph);
 void draw_flutter_tile(GContext *ctx, GRect rect, GColor face, GColor glyph);

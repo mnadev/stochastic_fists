@@ -5,11 +5,15 @@
 static Window *s_window;
 static Layer *s_canvas;
 static Session s_result;
+static int s_streak;
 
 static char s_rounds_text[8];
 static char s_time_text[8];
 static char s_combos_text[8];
 static char s_punches_text[8];
+static char s_avg_bpm_text[8];
+static char s_peak_bpm_text[8];
+static char s_subtitle_text[20];
 
 // Confetti for a finished workout, in a fixed pattern as percentages of the
 // screen. It frames the title and stays out of the stats below it.
@@ -63,9 +67,16 @@ static void canvas_update(Layer *layer, GContext *ctx) {
               GRect(0, y + 10, w, 34), GTextAlignmentCenter, COLOR_TEXT);
   }
   y += PBL_IF_ROUND_ELSE(44, 46);
-  draw_text(ctx, s_result.completed ? "WORKOUT COMPLETE" : "ENDED EARLY",
-            fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD), GRect(0, y, w, 18),
-            GTextAlignmentCenter, COLOR_MUTED);
+  // A streak of two days or more takes the subtitle.
+  const bool streak = s_streak >= 2;
+  if (streak) {
+    snprintf(s_subtitle_text, sizeof(s_subtitle_text), "%d-DAY STREAK", s_streak);
+  } else {
+    snprintf(s_subtitle_text, sizeof(s_subtitle_text), "%s",
+             s_result.completed ? "WORKOUT COMPLETE" : "ENDED EARLY");
+  }
+  draw_text(ctx, s_subtitle_text, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+            GRect(0, y, w, 18), GTextAlignmentCenter, streak ? COLOR_GOLD : COLOR_MUTED);
   y += PBL_IF_ROUND_ELSE(19, 21);
   graphics_context_set_fill_color(ctx, COLOR_RED);
   graphics_fill_rect(ctx, GRect(cx - 12, y, 24, 2), 0, GCornerNone);
@@ -75,9 +86,16 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   const int row = large ? 54 : PBL_IF_ROUND_ELSE(40, 44);
   y += large ? 8 : 2;
   draw_stat(ctx, GPoint(cx - col, y), s_rounds_text, "ROUNDS", large);
-  draw_stat(ctx, GPoint(cx + col, y), s_time_text, "TIME", large);
-  draw_stat(ctx, GPoint(cx - col, y + row), s_combos_text, "COMBOS", large);
-  draw_stat(ctx, GPoint(cx + col, y + row), s_punches_text, "PUNCHES", large);
+  if (s_result.hr_samples > 0) {
+    // With heart rate, it takes the bottom row and punches move up.
+    draw_stat(ctx, GPoint(cx + col, y), s_punches_text, "PUNCHES", large);
+    draw_stat(ctx, GPoint(cx - col, y + row), s_avg_bpm_text, "AVG BPM", large);
+    draw_stat(ctx, GPoint(cx + col, y + row), s_peak_bpm_text, "PEAK BPM", large);
+  } else {
+    draw_stat(ctx, GPoint(cx + col, y), s_time_text, "TIME", large);
+    draw_stat(ctx, GPoint(cx - col, y + row), s_combos_text, "COMBOS", large);
+    draw_stat(ctx, GPoint(cx + col, y + row), s_punches_text, "PUNCHES", large);
+  }
 }
 
 static void select_click(ClickRecognizerRef recognizer, void *context) {
@@ -101,16 +119,19 @@ static void window_unload(Window *window) {
   s_window = NULL;
 }
 
-void done_window_push(const Session *session) {
+void done_window_push(const Session *session, int streak) {
   if (s_window) {
     return;
   }
   s_result = *session;
+  s_streak = streak;
   snprintf(s_rounds_text, sizeof(s_rounds_text), "%d/%d", s_result.rounds_completed,
            s_result.settings.rounds);
   format_mmss(s_result.elapsed_secs, s_time_text, sizeof(s_time_text));
   snprintf(s_combos_text, sizeof(s_combos_text), "%d", s_result.combos);
   snprintf(s_punches_text, sizeof(s_punches_text), "%d", s_result.punches);
+  snprintf(s_avg_bpm_text, sizeof(s_avg_bpm_text), "%d", session_avg_heart_rate(&s_result));
+  snprintf(s_peak_bpm_text, sizeof(s_peak_bpm_text), "%d", s_result.hr_peak);
 
   s_window = window_create();
   window_set_background_color(s_window, COLOR_BG);

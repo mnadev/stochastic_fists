@@ -208,6 +208,29 @@ void draw_menu_button(GContext *ctx, GPoint center, int radius, GColor color) {
   }
 }
 
+#if defined(PBL_HEALTH)
+void draw_heart_rate(GContext *ctx, GPoint center, const char *text, bool large, GColor text_color,
+                     GColor heart_color) {
+  GFont font = fonts_get_system_font(large ? FONT_KEY_GOTHIC_18_BOLD : FONT_KEY_GOTHIC_14_BOLD);
+  const GSize text_size = graphics_text_layout_get_content_size(
+      text, font, GRect(0, 0, 200, 30), GTextOverflowModeWordWrap, GTextAlignmentLeft);
+  const int lobe = large ? 3 : 2;
+  const int heart_w = 4 * lobe + 1;
+  const int x = center.x - (heart_w + 4 + text_size.w) / 2;
+  const int y = center.y - 1;
+
+  // Two round lobes over a point.
+  graphics_context_set_fill_color(ctx, heart_color);
+  graphics_fill_circle(ctx, GPoint(x + lobe, y - lobe / 2), lobe);
+  graphics_fill_circle(ctx, GPoint(x + 3 * lobe + 1, y - lobe / 2), lobe);
+  draw_triangle(ctx, GPoint(x - 1, y), GPoint(x + heart_w, y), GPoint(x + 2 * lobe, y + 2 * lobe + 2),
+                heart_color);
+
+  draw_text(ctx, text, font, GRect(x + heart_w + 4, center.y - (large ? 12 : 10), text_size.w + 4, 24),
+            GTextAlignmentLeft, text_color);
+}
+#endif
+
 void draw_bell_tile(GContext *ctx, GRect rect, GColor face, GColor glyph) {
   const int s = rect.size.w;
   const int cx = rect.origin.x + s / 2;

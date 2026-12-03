@@ -34,6 +34,17 @@ A haptic-only Pebble watchapp that calls boxing combos via vibration so a fighte
 - **Architecture:** `session.c` is a pure state machine (countdown → round → rest → done) that the workout window ticks once a second and reacts to its events; windows are created on push and free themselves on unload.
 - **Tests:** `test/run.sh` builds the pure logic (combos, settings, session) on the host with a stub `pebble.h` and runs it.
 
+## v2.1 — training features
+
+- **Difficulty levels:** Beginner (punches 1–4, combos of 2–3, slower pace), Fighter (default; v2 behavior), Pro (adds harder four-move combos with defense in the middle, faster pace). Each combo in `combos.c` is tagged with the easiest level that calls it; pacing is `combo_throw_time_ms`.
+- **History and streaks:** `history.c` keeps the last seven days (a ring indexed by `day % 7`, one persisted blob) and the streak. A day counts once a workout finishes a round. The summary shows the streak from two days on; the History screen (settings menu, Progress) draws the week as bars.
+- **Heart rate:** on watches with a sensor (`PBL_HEALTH` and the metric available), 1-second sampling during the workout, live BPM on the rest screen, average and peak on the summary. Sampling goes back to the default when the workout window closes.
+- **Burnout finisher:** in the last round of a Fighter or Pro workout, the 10-second clapper starts a burnout: no more calls, nonstop punches until the bell (`session_in_burnout`).
+- **Daily reminder:** off by default. When on, wakeups are scheduled for the next seven days at the chosen time, skipping today once trained. Every launch (including the reminder's own) schedules the week again, so it keeps going on its own. The reminder opens a "Time to train" screen: SELECT starts the workout, BACK closes the app, and it closes itself after a minute.
+- **Timeline:** PebbleKit JS (`src/pkjs`) adds local pins with `Pebble.insertTimelinePin`: a plan pin for each of the next seven days at the reminder time, replaced by a log entry ("Trained · 3 rounds · 412 punches") when a workout finishes. Pins can only be created while the app's JS is running and can't carry actions, so the reminder itself uses wakeups.
+- **Hardening:** reminder times are worked out for each date from its local noon, so they hold across daylight-saving changes, and a wakeup that clashes with another app's tries up to six minutes later. Messages to the phone wait until its script says it is ready and retry on failure, a finished workout first; only workouts that finish a round become log pins. Today's plan pin is left out once trained or once its time has passed.
+- **The original Pebble (aplite):** 24KB for code and memory, so it leaves out the History screen and the timeline (`HAS_HISTORY_SCREEN`, `HAS_TIMELINE` in `theme.h`). Everything else is there.
+
 ## Environment (verified, ready)
 
 - Pebble Tool v5.0.21, SDK 4.9.77 active (4.3 also installed); platforms `aplite/basalt/chalk/diorite/emery` present.

@@ -17,9 +17,19 @@ typedef enum {
 
 #define MAX_COMBO_MOVES 4
 
+// Difficulty. Beginner sticks to punches 1-4 in short combos with plenty of
+// time to throw; Pro adds harder combos and less time between calls.
+typedef enum {
+  LEVEL_BEGINNER = 0,
+  LEVEL_FIGHTER,
+  LEVEL_PRO,
+  LEVEL_COUNT
+} Level;
+
 typedef struct {
   uint8_t moves[MAX_COMBO_MOVES];
   uint8_t num_moves;
+  uint8_t level;  // the easiest level that calls this combo
 } BoxingCombo;
 
 // The haptic language. A punch is N quick taps, a slip is one long buzz and a
@@ -53,8 +63,15 @@ int combo_punch_count(const BoxingCombo *combo);
 
 int combos_count(void);
 const BoxingCombo *combos_get(int index);
-// A random combo from the table that is never the same as `previous`.
-const BoxingCombo *combos_get_random(const BoxingCombo *previous);
+// A random combo for `level` that is never the same as `previous`.
+const BoxingCombo *combos_get_random(const BoxingCombo *previous, Level level);
+
+// How long the fighter gets to throw a called combo and reset before the next
+// call. `jitter` is any random number; it varies the wait within a range.
+uint32_t combo_throw_time_ms(const BoxingCombo *combo, Level level, uint32_t jitter);
+
+const char *level_name(Level level);         // "Fighter"
+const char *level_description(Level level);  // what the level calls
 
 // Signals that are not moves: the bell starts and ends rounds, the flutter
 // means 10 seconds are left.

@@ -1,12 +1,19 @@
 // Host-side tests for the watch app's pure logic: how combos are called as
-// vibrations, how settings persist, and how a workout session advances.
-// Run with test/run.sh.
+// vibrations, how settings persist, how a workout session advances, the
+// workout history and streak, and when the daily reminder fires.
+// Run with test/run.sh, which sets local time to UTC.
 #include <pebble.h>
 #include "combos.h"
+#include "history.h"
+#include "reminder.h"
 #include "session.h"
 #include "settings.h"
 
 void fake_persist_reset(void);
+void fake_wakeup_reset(void);
+void fake_wakeup_block(time_t timestamp);
+int fake_wakeup_count(void);
+time_t fake_wakeup_time(int index);
 
 static int s_checks;
 static int s_failures;
@@ -171,21 +178,102 @@ static void test_combo_table_is_well_formed(void) {
 
 static void test_random_combo_never_repeats_back_to_back(void) {
   srand(7);
-  const BoxingCombo *previous = NULL;
-  int outside_table = 0;
-  int repeats = 0;
-  for (int i = 0; i < 500; i++) {
-    const BoxingCombo *next = combos_get_random(previous);
-    bool in_table = false;
-    for (int c = 0; c < combos_count(); c++) {
-      in_table = in_table || next == combos_get(c);
+  for (int level = LEVEL_BEGINNER; level < LEVEL_COUNT; level++) {
+    const BoxingCombo *previous = NULL;
+    int outside_table = 0;
+    int too_hard = 0;
+    int repeats = 0;
+    for (int i = 0; i < 300; i++) {
+      const BoxingCombo *next = combos_get_random(previous, level);
+      bool in_table = false;
+      for (int c = 0; c < combos_count(); c++) {
+        in_table = in_table || next == combos_get(c);
+      }
+      outside_table += !in_table;
+      too_hard += in_table && next->level > level;
+      repeats += next == previous;
+      previous = next;
     }
-    outside_table += !in_table;
-    repeats += next == previous;
-    previous = next;
+    CHECK_EQ(outside_table, 0);
+    CHECK_EQ(too_hard, 0);
+    CHECK_EQ(repeats, 0);
   }
-  CHECK_EQ(outside_table, 0);
-  CHECK_EQ(repeats, 0);
+}
+
+// --- Levels ---
+
+// Punches 1-4 only, in combos of at most three.
+static bool is_basic(const BoxingCombo *combo) {
+  if (combo->num_moves > 3) {
+    return false;
+  }
+  for (int m = 0; m < combo->num_moves; m++) {
+    if (combo->moves[m] < MOVE_JAB || combo->moves[m] > MOVE_REAR_HOOK) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static void test_beginner_only_gets_short_combos_of_punches_1_to_4(void) {
+  srand(11);
+  const BoxingCombo *combo = NULL;
+  int not_basic = 0;
+  for (int i = 0; i < 500; i++) {
+    combo = combos_get_random(combo, LEVEL_BEGINNER);
+    not_basic += !is_basic(combo);
+  }
+  CHECK_EQ(not_basic, 0);
+}
+
+static void test_fighter_adds_uppercuts_and_defense_but_no_pro_combos(void) {
+  srand(12);
+  const BoxingCombo *combo = NULL;
+  int advanced = 0;
+  int pro = 0;
+  for (int i = 0; i < 500; i++) {
+    combo = combos_get_random(combo, LEVEL_FIGHTER);
+    advanced += !is_basic(combo);
+    pro += combo->level == LEVEL_PRO;
+  }
+  CHECK(advanced > 0);
+  CHECK_EQ(pro, 0);
+}
+
+static void test_pro_calls_pro_only_combos(void) {
+  srand(13);
+  const BoxingCombo *combo = NULL;
+  int pro = 0;
+  for (int i = 0; i < 500; i++) {
+    combo = combos_get_random(combo, LEVEL_PRO);
+    pro += combo->level == LEVEL_PRO;
+  }
+  CHECK(pro > 0);
+}
+
+static void test_longer_combos_get_more_time_to_throw(void) {
+  const BoxingCombo one_two = { .moves = { 1, 2 }, .num_moves = 2 };
+  const BoxingCombo four = { .moves = { 1, 2, 3, 2 }, .num_moves = 4 };
+  for (int level = LEVEL_BEGINNER; level < LEVEL_COUNT; level++) {
+    CHECK(combo_throw_time_ms(&four, level, 0) > combo_throw_time_ms(&one_two, level, 0));
+  }
+}
+
+static void test_harder_levels_leave_less_time_to_throw(void) {
+  const BoxingCombo one_two = { .moves = { 1, 2 }, .num_moves = 2 };
+  CHECK(combo_throw_time_ms(&one_two, LEVEL_BEGINNER, 0) >
+        combo_throw_time_ms(&one_two, LEVEL_FIGHTER, 0));
+  CHECK(combo_throw_time_ms(&one_two, LEVEL_FIGHTER, 0) >
+        combo_throw_time_ms(&one_two, LEVEL_PRO, 0));
+  // Even with the random part, Pro's slowest wait beats Beginner's quickest.
+  uint32_t slowest_pro = 0;
+  for (uint32_t jitter = 0; jitter < 5000; jitter += 7) {
+    uint32_t wait = combo_throw_time_ms(&one_two, LEVEL_PRO, jitter);
+    slowest_pro = wait > slowest_pro ? wait : slowest_pro;
+  }
+  CHECK(slowest_pro < combo_throw_time_ms(&one_two, LEVEL_BEGINNER, 0));
+  CHECK(combo_throw_time_ms(&one_two, LEVEL_FIGHTER, 0) !=
+        combo_throw_time_ms(&one_two, LEVEL_FIGHTER, 700));
 }
 
 static void test_punch_count_ignores_defense(void) {
@@ -206,6 +294,59 @@ static void test_fresh_install_gets_defaults(void) {
   CHECK_EQ(s.rounds, 3);
   CHECK_EQ(s.round_secs, 180);
   CHECK_EQ(s.rest_secs, 60);
+  CHECK_EQ(s.level, LEVEL_FIGHTER);
+  CHECK(!s.reminder_on);  // nobody gets nagged without asking
+  CHECK_EQ(s.reminder_min, 18 * 60);
+}
+
+static void test_level_and_reminder_round_trip(void) {
+  fake_persist_reset();
+  WorkoutSettings saved = {
+    .rounds = 3, .round_secs = 180, .rest_secs = 60,
+    .level = LEVEL_PRO, .reminder_on = true, .reminder_min = 7 * 60 + 30,
+  };
+  settings_save(&saved);
+  WorkoutSettings s;
+  settings_load(&s);
+  CHECK_EQ(s.level, LEVEL_PRO);
+  CHECK(s.reminder_on);
+  CHECK_EQ(s.reminder_min, 7 * 60 + 30);
+}
+
+static void test_corrupt_level_and_reminder_fall_back(void) {
+  fake_persist_reset();
+  WorkoutSettings bad = {
+    .rounds = 3, .round_secs = 180, .rest_secs = 60,
+    .level = 7, .reminder_on = true, .reminder_min = 17,
+  };
+  settings_save(&bad);
+  WorkoutSettings s;
+  settings_load(&s);
+  CHECK_EQ(s.level, LEVEL_FIGHTER);
+  CHECK_EQ(s.reminder_min, 18 * 60);
+}
+
+static void test_reminder_time_steps_wrap_around_midnight(void) {
+  CHECK_EQ(settings_step_reminder(18 * 60, 1), 18 * 60 + 15);
+  CHECK_EQ(settings_step_reminder(18 * 60, -1), 17 * 60 + 45);
+  CHECK_EQ(settings_step_reminder(23 * 60 + 45, 1), 0);
+  CHECK_EQ(settings_step_reminder(0, -1), 23 * 60 + 45);
+}
+
+static void test_format_clock(void) {
+  char buf[12];
+  format_clock(18 * 60, false, buf, sizeof(buf));
+  CHECK_STR(buf, "6:00 PM");
+  format_clock(0, false, buf, sizeof(buf));
+  CHECK_STR(buf, "12:00 AM");
+  format_clock(12 * 60, false, buf, sizeof(buf));
+  CHECK_STR(buf, "12:00 PM");
+  format_clock(7 * 60 + 30, false, buf, sizeof(buf));
+  CHECK_STR(buf, "7:30 AM");
+  format_clock(18 * 60, true, buf, sizeof(buf));
+  CHECK_STR(buf, "18:00");
+  format_clock(5, true, buf, sizeof(buf));
+  CHECK_STR(buf, "00:05");
 }
 
 // v1 stored rounds as a count (key 1) and the lengths as indexes into
@@ -451,6 +592,242 @@ static void test_recorded_calls_add_up_punches(void) {
   CHECK_EQ(s.punches, 4);
 }
 
+// --- Burnout and heart rate ---
+
+static const WorkoutSettings TWO_FIGHTER_ROUNDS = {
+  .rounds = 2, .round_secs = 30, .rest_secs = 15, .level = LEVEL_FIGHTER,
+};
+
+static void test_the_last_round_ends_in_a_burnout(void) {
+  Session s;
+  session_start(&s, &TWO_FIGHTER_ROUNDS);
+  tick_n(&s, 3 + 20);        // round 1, 10 seconds left
+  CHECK(!session_in_burnout(&s));
+  tick_n(&s, 10 + 15 + 19);  // round 2, 11 seconds left
+  CHECK(!session_in_burnout(&s));
+  tick_n(&s, 1);             // 10 seconds left in the last round
+  CHECK(session_in_burnout(&s));
+  CHECK(!session_can_call(&s, 100));
+}
+
+static void test_beginners_get_no_burnout(void) {
+  const WorkoutSettings one_beginner_round = {
+    .rounds = 1, .round_secs = 30, .rest_secs = 15, .level = LEVEL_BEGINNER,
+  };
+  Session s;
+  session_start(&s, &one_beginner_round);
+  tick_n(&s, 3 + 25);  // 5 seconds left
+  CHECK(!session_in_burnout(&s));
+  CHECK(session_can_call(&s, 1000));
+}
+
+static void test_heart_rate_averages_and_peaks_during_the_workout(void) {
+  Session s;
+  session_start(&s, &TWO_FIGHTER_ROUNDS);
+  session_record_heart_rate(&s, 150);  // still counting down: ignored
+  tick_n(&s, 3);
+  session_record_heart_rate(&s, 120);
+  session_record_heart_rate(&s, 0);    // no reading: ignored
+  session_record_heart_rate(&s, 160);
+  CHECK_EQ(session_avg_heart_rate(&s), 140);
+  CHECK_EQ(s.hr_peak, 160);
+}
+
+static void test_no_heart_rate_readings_means_no_average(void) {
+  Session s;
+  session_start(&s, &TWO_FIGHTER_ROUNDS);
+  tick_n(&s, 3);
+  CHECK_EQ(session_avg_heart_rate(&s), 0);
+  CHECK_EQ(s.hr_peak, 0);
+}
+
+// --- History and streaks ---
+
+static void test_day_index_counts_days_since_1970(void) {
+  CHECK_EQ(history_day_index(1970, 1, 1), 0);
+  CHECK_EQ(history_day_index(2000, 3, 1), 11017);
+  CHECK_EQ(history_day_index(2024, 2, 29), 19782);
+  CHECK_EQ(history_day_index(2026, 12, 2), 20789);
+  CHECK_EQ(history_day_index(2027, 1, 1), 20819);
+}
+
+static void test_day_of_a_timestamp_uses_the_local_date(void) {
+  CHECK_EQ(history_day_of(1796223600), 20789);     // 2026-12-02 15:00
+  CHECK_EQ(history_day_of(1796169600 - 1), 20788); // 2026-12-01 23:59:59
+}
+
+static void test_weekday(void) {
+  CHECK_EQ(history_weekday(0), 4);      // 1970-01-01 was a Thursday
+  CHECK_EQ(history_weekday(20789), 3);  // 2026-12-02 is a Wednesday
+}
+
+static void test_streak_grows_on_consecutive_days(void) {
+  History h = { 0 };
+  history_record(&h, 100, 3, 200);
+  CHECK_EQ(history_streak(&h, 100), 1);
+  history_record(&h, 101, 1, 50);
+  CHECK_EQ(history_streak(&h, 101), 2);
+  history_record(&h, 101, 2, 80);  // a second workout the same day
+  CHECK_EQ(history_streak(&h, 101), 2);
+}
+
+static void test_streak_lasts_until_the_end_of_the_next_day(void) {
+  History h = { 0 };
+  history_record(&h, 100, 1, 10);
+  CHECK_EQ(history_streak(&h, 101), 1);
+  CHECK_EQ(history_streak(&h, 102), 0);
+}
+
+static void test_a_missed_day_restarts_the_streak(void) {
+  History h = { 0 };
+  history_record(&h, 100, 1, 10);
+  history_record(&h, 101, 1, 10);
+  history_record(&h, 103, 1, 10);
+  CHECK_EQ(history_streak(&h, 103), 1);
+}
+
+static void test_false_starts_add_punches_but_no_streak_day(void) {
+  History h = { 0 };
+  history_record(&h, 100, 0, 12);
+  CHECK_EQ(history_streak(&h, 100), 0);
+  CHECK(!history_trained_on(&h, 100));
+  HistoryDay week[HISTORY_DAYS];
+  history_week(&h, 100, week);
+  CHECK_EQ(week[6].punches, 12);
+  CHECK_EQ(week[6].workouts, 0);
+}
+
+static void test_week_lists_the_last_seven_days_oldest_first(void) {
+  History h = { 0 };
+  history_record(&h, 96, 2, 100);
+  history_record(&h, 101, 3, 300);
+  history_record(&h, 101, 1, 20);
+  HistoryDay week[HISTORY_DAYS];
+  history_week(&h, 101, week);
+  CHECK_EQ(week[0].day, 95);
+  CHECK_EQ(week[1].day, 96);
+  CHECK_EQ(week[1].punches, 100);
+  CHECK_EQ(week[1].workouts, 1);
+  CHECK_EQ(week[3].day, 98);
+  CHECK_EQ(week[3].punches, 0);
+  CHECK_EQ(week[6].day, 101);
+  CHECK_EQ(week[6].punches, 320);
+  CHECK_EQ(week[6].workouts, 2);
+  CHECK_EQ(week[6].rounds, 4);
+}
+
+static void test_week_ignores_a_day_from_the_week_before(void) {
+  History h = { 0 };
+  history_record(&h, 94, 1, 999);  // shares day 101's slot, but a week earlier
+  HistoryDay week[HISTORY_DAYS];
+  history_week(&h, 101, week);
+  CHECK_EQ(week[6].day, 101);
+  CHECK_EQ(week[6].punches, 0);
+  CHECK(!history_trained_on(&h, 101));
+}
+
+static void test_history_round_trips_through_storage(void) {
+  fake_persist_reset();
+  History saved = { 0 };
+  history_record(&saved, 200, 3, 321);
+  history_save(&saved);
+  History loaded;
+  history_load(&loaded);
+  CHECK_EQ(history_streak(&loaded, 200), 1);
+  CHECK(history_trained_on(&loaded, 200));
+}
+
+static void test_history_starts_empty(void) {
+  fake_persist_reset();
+  History h;
+  memset(&h, 0xAB, sizeof(h));
+  history_load(&h);
+  CHECK_EQ(history_streak(&h, 200), 0);
+  CHECK(!history_trained_on(&h, 200));
+}
+
+// --- Daily reminder ---
+
+#define DEC_2_1500 1796223600  // 2026-12-02 15:00 (UTC is local time here)
+#define DEC_2_1800 1796234400
+#define DEC_2_1900 1796238000
+#define DEC_3_1800 1796320800
+#define DEC_8_1800 1796752800
+#define DEC_9_1800 1796839200
+
+static void test_reminders_start_today_while_the_time_is_ahead(void) {
+  time_t times[REMINDER_DAYS];
+  CHECK_EQ(reminder_upcoming(DEC_2_1500, 18 * 60, false, times, REMINDER_DAYS), REMINDER_DAYS);
+  CHECK_EQ(times[0], DEC_2_1800);
+  CHECK_EQ(times[1], DEC_3_1800);
+  CHECK_EQ(times[6], DEC_8_1800);
+}
+
+static void test_reminders_skip_today_once_trained(void) {
+  time_t times[REMINDER_DAYS];
+  CHECK_EQ(reminder_upcoming(DEC_2_1500, 18 * 60, true, times, REMINDER_DAYS), REMINDER_DAYS);
+  CHECK_EQ(times[0], DEC_3_1800);
+  CHECK_EQ(times[6], DEC_9_1800);
+}
+
+static void test_reminders_skip_today_once_its_time_has_passed(void) {
+  time_t times[REMINDER_DAYS];
+  reminder_upcoming(DEC_2_1900, 18 * 60, false, times, REMINDER_DAYS);
+  CHECK_EQ(times[0], DEC_3_1800);
+}
+
+static void test_reschedule_sets_one_wakeup_per_day(void) {
+  fake_wakeup_reset();
+  WorkoutSettings s = { .reminder_on = true, .reminder_min = 18 * 60 };
+  reminder_reschedule(&s, DEC_2_1500, false);
+  reminder_reschedule(&s, DEC_2_1500, false);  // again: replaces, never piles up
+  CHECK_EQ(fake_wakeup_count(), REMINDER_DAYS);
+  CHECK_EQ(fake_wakeup_time(0), DEC_2_1800);
+}
+
+static void test_turning_the_reminder_off_cancels_every_wakeup(void) {
+  fake_wakeup_reset();
+  WorkoutSettings s = { .reminder_on = true, .reminder_min = 18 * 60 };
+  reminder_reschedule(&s, DEC_2_1500, false);
+  s.reminder_on = false;
+  reminder_reschedule(&s, DEC_2_1500, false);
+  CHECK_EQ(fake_wakeup_count(), 0);
+}
+
+// Clocks in New York spring forward on Sunday 2026-03-08; 6 PM stays 6 PM.
+static void test_reminders_keep_their_local_time_across_daylight_saving(void) {
+  setenv("TZ", "America/New_York", 1);
+  tzset();
+  time_t times[REMINDER_DAYS];
+  reminder_upcoming(1772913600, 18 * 60, false, times, REMINDER_DAYS);  // Sat 3/7 15:00 EST
+  CHECK_EQ(times[0], 1772924400);  // Sat 3/7 18:00 EST
+  CHECK_EQ(times[1], 1773007200);  // Sun 3/8 18:00 EDT
+  CHECK_EQ(times[2], 1773093600);  // Mon 3/9 18:00 EDT
+  CHECK_EQ(times[6], 1773439200);  // Fri 3/13 18:00 EDT
+  setenv("TZ", "UTC", 1);
+  tzset();
+}
+
+static void test_a_clash_tries_later_slots_until_one_is_free(void) {
+  fake_wakeup_reset();
+  fake_wakeup_block(DEC_2_1800);
+  fake_wakeup_block(DEC_2_1800 + 120);
+  WorkoutSettings s = { .reminder_on = true, .reminder_min = 18 * 60 };
+  reminder_reschedule(&s, DEC_2_1500, false);
+  CHECK_EQ(fake_wakeup_count(), REMINDER_DAYS);
+  CHECK_EQ(fake_wakeup_time(0), DEC_2_1800 + 240);
+}
+
+static void test_a_clashing_wakeup_moves_two_minutes_later(void) {
+  fake_wakeup_reset();
+  fake_wakeup_block(DEC_2_1800);  // another app already wakes up then
+  WorkoutSettings s = { .reminder_on = true, .reminder_min = 18 * 60 };
+  reminder_reschedule(&s, DEC_2_1500, false);
+  CHECK_EQ(fake_wakeup_count(), REMINDER_DAYS);
+  CHECK_EQ(fake_wakeup_time(0), DEC_2_1800 + 120);
+  CHECK_EQ(fake_wakeup_time(1), DEC_3_1800);
+}
+
 int main(void) {
   test_each_punch_is_that_many_taps();
   test_three_is_three_taps();
@@ -464,7 +841,17 @@ int main(void) {
   test_random_combo_never_repeats_back_to_back();
   test_punch_count_ignores_defense();
 
+  test_beginner_only_gets_short_combos_of_punches_1_to_4();
+  test_fighter_adds_uppercuts_and_defense_but_no_pro_combos();
+  test_pro_calls_pro_only_combos();
+  test_longer_combos_get_more_time_to_throw();
+  test_harder_levels_leave_less_time_to_throw();
+
   test_fresh_install_gets_defaults();
+  test_level_and_reminder_round_trip();
+  test_corrupt_level_and_reminder_fall_back();
+  test_reminder_time_steps_wrap_around_midnight();
+  test_format_clock();
   test_v1_settings_carry_over();
   test_saved_settings_round_trip();
   test_corrupt_values_fall_back_to_defaults();
@@ -485,6 +872,32 @@ int main(void) {
   test_phase_secs_follows_the_phase();
   test_calls_only_fit_before_the_next_signal();
   test_recorded_calls_add_up_punches();
+
+  test_the_last_round_ends_in_a_burnout();
+  test_beginners_get_no_burnout();
+  test_heart_rate_averages_and_peaks_during_the_workout();
+  test_no_heart_rate_readings_means_no_average();
+
+  test_day_index_counts_days_since_1970();
+  test_day_of_a_timestamp_uses_the_local_date();
+  test_weekday();
+  test_streak_grows_on_consecutive_days();
+  test_streak_lasts_until_the_end_of_the_next_day();
+  test_a_missed_day_restarts_the_streak();
+  test_false_starts_add_punches_but_no_streak_day();
+  test_week_lists_the_last_seven_days_oldest_first();
+  test_week_ignores_a_day_from_the_week_before();
+  test_history_round_trips_through_storage();
+  test_history_starts_empty();
+
+  test_reminders_start_today_while_the_time_is_ahead();
+  test_reminders_skip_today_once_trained();
+  test_reminders_skip_today_once_its_time_has_passed();
+  test_reschedule_sets_one_wakeup_per_day();
+  test_turning_the_reminder_off_cancels_every_wakeup();
+  test_a_clashing_wakeup_moves_two_minutes_later();
+  test_a_clash_tries_later_slots_until_one_is_free();
+  test_reminders_keep_their_local_time_across_daylight_saving();
 
   printf("%d checks, %d failures\n", s_checks, s_failures);
   return s_failures == 0 ? 0 : 1;

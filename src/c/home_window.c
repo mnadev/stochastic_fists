@@ -1,4 +1,5 @@
 #include "home_window.h"
+#include "combos.h"
 #include "draw.h"
 #include "guide_window.h"
 #include "settings_window.h"
@@ -59,12 +60,9 @@ static void canvas_update(Layer *layer, GContext *ctx) {
     snprintf(s_detail_text, sizeof(s_detail_text), "QUIET TIME: NO BUZZ");
   } else {
     char rest[8];
-    char total[8];
     format_mmss(s_settings->rest_secs, rest, sizeof(rest));
-    format_mmss(settings_total_secs(s_settings), total, sizeof(total));
-    // The round screen is too narrow down here to spell out "total".
-    snprintf(s_detail_text, sizeof(s_detail_text), PBL_IF_ROUND_ELSE("%s rest \xc2\xb7 %s",
-             "%s rest \xc2\xb7 %s total"), rest, total);
+    snprintf(s_detail_text, sizeof(s_detail_text), "%s \xc2\xb7 %s rest",
+             level_name(s_settings->level), rest);
   }
   draw_text(ctx, s_detail_text, font(large ? FONT_KEY_GOTHIC_18 : FONT_KEY_GOTHIC_14),
             GRect(text_x, y, text_w, 20), GTextAlignmentCenter,

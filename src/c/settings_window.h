@@ -3,5 +3,6 @@
 #include <pebble.h>
 #include "settings.h"
 
-// Edit the rounds, round time and rest time. Changes are saved as they are made.
+// The menu behind the Down button: the workout (rounds, times, level), the
+// daily reminder, and the week's history. Changes are saved as they are made.
 void settings_window_push(WorkoutSettings *settings);

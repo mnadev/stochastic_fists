@@ -22,3 +22,13 @@
 static inline bool theme_is_large(GRect bounds) {
   return bounds.size.w >= 200;
 }
+
+// The original Pebble (aplite) has 24KB for code and memory together, so it
+// leaves out the History screen and the phone's timeline pins.
+#if defined(PBL_PLATFORM_APLITE)
+#define HAS_HISTORY_SCREEN 0
+#define HAS_TIMELINE 0
+#else
+#define HAS_HISTORY_SCREEN 1
+#define HAS_TIMELINE 1
+#endif

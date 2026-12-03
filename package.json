@@ -1,7 +1,7 @@
 {
   "name": "stochastic_fists",
   "author": "Stochastic Fists",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "keywords": ["pebble-app"],
   "private": true,
   "dependencies": {},
@@ -19,7 +19,24 @@
     "watchapp": {
       "watchface": false
     },
-    "messageKeys": [],
+    "enableMultiJS": true,
+    "capabilities": ["health"],
+    "messageKeys": [
+      "JsReady",
+      "ReminderOn",
+      "ReminderMinute",
+      "Rounds",
+      "RoundSecs",
+      "RestSecs",
+      "Level",
+      "TrainedToday",
+      "DoneRounds",
+      "DoneTotalRounds",
+      "DonePunches",
+      "DoneCompleted",
+      "DoneAvgBpm",
+      "Streak"
+    ],
     "resources": {
       "media": [
         {
